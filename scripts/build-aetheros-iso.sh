@@ -383,6 +383,11 @@ LAUNCH_ALLOWLIST = {
     "security": [["konsole", "-e", "sh", "-c", "sudo dnf5 upgrade -y --security || sudo nobara-sync cli; read -p 'Entree pour fermer...' _"]],
     "clamscan": [["konsole", "-e", "sh", "-c", "clamscan -r --bell -i \"$HOME\" || echo 'ClamAV termine'; read -p 'Entree pour fermer...' _"]],
     "install_lyra": [["konsole", "-e", "sh", "-c", "/usr/local/bin/aetheros-install-lyra-ai.sh; read -p 'Entree pour fermer...' _"]],
+    "win32_setup": [["konsole", "-e", "sh", "-c", "/usr/local/bin/aetheros-win32-launch.sh --setup; read -p 'Entree pour fermer...' _"], ["xterm", "-e", "/usr/local/bin/aetheros-win32-launch.sh --setup"]],
+    "win32_reset": [["konsole", "-e", "sh", "-c", "/usr/local/bin/aetheros-win32-launch.sh --reset; read -p 'Entree pour fermer...' _"]],
+    "win32_cfg": [["/usr/local/bin/aetheros-win32-launch.sh", "--winecfg"]],
+    "win32_kill": [["/usr/local/bin/aetheros-win32-launch.sh", "--kill"]],
+    "win32_log": [["konsole", "-e", "sh", "-c", "tail -n 80 \"$HOME/.local/state/aetheros-wine.log\" 2>/dev/null || echo 'Aucun journal Wine disponible.'; read -p 'Entree pour fermer...' _"]],
 }
 
 def get_home_dir():
@@ -485,6 +490,7 @@ def collect_telemetry():
     disk = shutil.disk_usage("/")
     ollama_up = subprocess.run(["pgrep", "-x", "ollama"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     hw = read_network_and_hw()
+    wine_prefix = os.path.join(get_home_dir(), ".aetheros-wine")
     return {
         "hostname": platform.node(),
         "user": pwd.getpwuid(os.getuid()).pw_name,
@@ -501,6 +507,10 @@ def collect_telemetry():
         "ollamaActive": ollama_up,
         "ollamaInstalled": shutil.which("ollama") is not None,
         "wineReady": shutil.which("wine") is not None,
+        "winetricksReady": shutil.which("winetricks") is not None,
+        "dxvkReady": os.path.exists("/usr/bin/setup_dxvk") or os.path.exists("/usr/share/dxvk") or shutil.which("vulkaninfo") is not None,
+        "win32PrefixInitialized": os.path.exists(os.path.join(wine_prefix, ".aetheros-base-ok")),
+        "win32PrefixReady": os.path.exists(os.path.join(wine_prefix, ".aetheros-ready")),
         "clamavReady": shutil.which("clamscan") is not None,
         "calamaresReady": shutil.which("calamares") is not None,
         "uptimeSec": int(float(open("/proc/uptime").read().split()[0])) if os.path.exists("/proc/uptime") else 0,
@@ -588,14 +598,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             target = str(data.get("target", ""))
             if target == "wine_exe":
                 exe_path = str(data.get("path", ""))
-                if not exe_path or not is_within_home(exe_path) or not os.path.isfile(exe_path):
-                    self._send_json(403, {"ok": False, "error": "Chemin .exe/.msi non autorisé"})
+                real_exe = os.path.realpath(exe_path) if exe_path else ""
+                ext = os.path.splitext(real_exe)[1].lower()
+                if not real_exe or not is_within_home(real_exe) or not os.path.isfile(real_exe) or ext not in (".exe", ".msi", ".bat", ".cmd", ".reg"):
+                    self._send_json(403, {"ok": False, "error": "Chemin ou extension Win32 (.exe/.msi/.bat) non autorisé"})
                     return
                 if not shutil.which("wine"):
                     self._send_json(404, {"ok": False, "error": "Wine introuvable"})
                     return
-                subprocess.Popen(["wine", "start", "/unix", os.path.realpath(exe_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-                self._send_json(200, {"ok": True, "launched": "wine"})
+                launcher = "/usr/local/bin/aetheros-win32-launch.sh"
+                cmd = [launcher, real_exe] if os.path.exists(launcher) else ["wine", "start", "/unix", real_exe]
+                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                self._send_json(200, {"ok": True, "launched": "win32", "path": real_exe})
                 return
             candidates = LAUNCH_ALLOWLIST.get(target)
             if not candidates:
@@ -710,6 +724,149 @@ done
 exec xdg-open "$U"
 EOFOPEN
 
+cat > "$TARGET_ROOT/usr/local/bin/aetheros-win32-launch.sh" << 'EOFWIN32'
+#!/bin/sh
+set -u
+
+export WINEPREFIX="${WINEPREFIX:-$HOME/.aetheros-wine}"
+export WINEARCH=win64
+export WINEFSYNC=1
+export WINEESYNC=1
+export STAGING_SHARED_MEMORY=1
+export DXVK_STATE_CACHE=1
+export DXVK_LOG_LEVEL=none
+export WINEDEBUG="${WINEDEBUG:--all,err+module,err+loaddll}"
+
+LOG_DIR="$HOME/.local/state"
+LOG_FILE="$LOG_DIR/aetheros-wine.log"
+mkdir -p "$LOG_DIR"
+if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+  mv -f "$LOG_FILE" "${LOG_FILE}.1" 2>/dev/null || true
+fi
+
+notify_error() {
+  MSG="$1"
+  if command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "AetherOS Win32 Runtime" --error "$MSG\n\nJournal : $LOG_FILE" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical "AetherOS Win32 Runtime" "$MSG (log: $LOG_FILE)" >/dev/null 2>&1 || true
+  fi
+}
+
+if ! command -v wine >/dev/null 2>&1; then
+  notify_error "Le moteur Wine n'est pas installé sur ce système."
+  exit 127
+fi
+
+init_prefix() {
+  mkdir -p "$WINEPREFIX"
+  if [ ! -f "$WINEPREFIX/.aetheros-base-ok" ]; then
+    echo "[$(date -Iseconds)] Initialisation du préfixe Win64 : $WINEPREFIX" >> "$LOG_FILE"
+    WINEDLLOVERRIDES="mscoree,mshtml=d;winemenubuilder.exe=d" wineboot --init >> "$LOG_FILE" 2>&1 || true
+    command -v wineserver >/dev/null 2>&1 && wineserver -w >> "$LOG_FILE" 2>&1 || true
+    wine reg add 'HKCU\Software\Wine' /v Version /t REG_SZ /d win10 /f >> "$LOG_FILE" 2>&1 || true
+    wine reg add 'HKCU\Control Panel\Desktop' /v FontSmoothing /t REG_SZ /d 2 /f >> "$LOG_FILE" 2>&1 || true
+    wine reg add 'HKCU\Control Panel\Desktop' /v FontSmoothingType /t REG_DWORD /d 2 /f >> "$LOG_FILE" 2>&1 || true
+    if command -v setup_dxvk >/dev/null 2>&1; then
+      setup_dxvk install >> "$LOG_FILE" 2>&1 || true
+    elif [ -x /usr/share/dxvk/setup_dxvk.sh ]; then
+      /usr/share/dxvk/setup_dxvk.sh install >> "$LOG_FILE" 2>&1 || true
+    fi
+    touch "$WINEPREFIX/.aetheros-base-ok"
+  fi
+}
+
+setup_runtimes() {
+  echo ">>> Préparation du préfixe Win32 AetherOS ($WINEPREFIX)..."
+  init_prefix
+  if command -v winetricks >/dev/null 2>&1; then
+    echo ">>> Installation silencieuse des bibliothèques Windows (vcrun2022, corefonts, dxvk)..."
+    WINEDLLOVERRIDES="winemenubuilder.exe=d" winetricks -q vcrun2022 corefonts dxvk >> "$LOG_FILE" 2>&1 || \
+      WINEDLLOVERRIDES="winemenubuilder.exe=d" winetricks -q vcrun2019 corefonts >> "$LOG_FILE" 2>&1 || true
+  fi
+  date -Iseconds > "$WINEPREFIX/.aetheros-ready"
+  echo "✅ Environnement Windows (.exe / .msi / DirectX) prêt dans $WINEPREFIX"
+}
+
+case "${1:-}" in
+  --init-only)
+    init_prefix
+    exit 0
+    ;;
+  --setup|--repair)
+    setup_runtimes
+    exit 0
+    ;;
+  --reset)
+    echo ">>> Réinitialisation propre du préfixe Win32 (sauvegarde conservée)..."
+    command -v wineserver >/dev/null 2>&1 && wineserver -k >> "$LOG_FILE" 2>&1 || true
+    if [ -d "$WINEPREFIX" ]; then
+      mv "$WINEPREFIX" "${WINEPREFIX}.bak.$(date +%s)" 2>/dev/null || rm -rf "$WINEPREFIX"
+    fi
+    setup_runtimes
+    exit 0
+    ;;
+  --winecfg)
+    init_prefix
+    exec winecfg
+    ;;
+  --taskmgr)
+    init_prefix
+    exec wine taskmgr
+    ;;
+  --kill)
+    command -v wineserver >/dev/null 2>&1 && exec wineserver -k
+    exit 0
+    ;;
+  "")
+    echo "Usage: $0 <fichier.exe|fichier.msi|fichier.bat> | --init-only | --setup | --reset | --winecfg | --kill" >&2
+    exit 2
+    ;;
+esac
+
+TARGET_INPUT="$1"
+shift
+if [ ! -f "$TARGET_INPUT" ]; then
+  notify_error "Fichier Windows introuvable : $TARGET_INPUT"
+  exit 1
+fi
+
+TARGET_ABS="$(realpath "$TARGET_INPUT")"
+TARGET_DIR="$(dirname "$TARGET_ABS")"
+EXT="$(printf '%s' "${TARGET_ABS##*.}" | tr '[:upper:]' '[:lower:]')"
+
+init_prefix
+cd "$TARGET_DIR" || exit 1
+
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-winemenubuilder.exe=d}"
+echo "[$(date -Iseconds)] Lancement Win32 ($EXT): $TARGET_ABS" >> "$LOG_FILE"
+
+RC=0
+case "$EXT" in
+  msi)
+    WIN_PATH="$(winepath -w "$TARGET_ABS" 2>/dev/null || printf '%s' "$TARGET_ABS")"
+    wine msiexec /i "$WIN_PATH" "$@" >> "$LOG_FILE" 2>&1 || RC=$?
+    ;;
+  bat|cmd)
+    WIN_PATH="$(winepath -w "$TARGET_ABS" 2>/dev/null || printf '%s' "$TARGET_ABS")"
+    wine cmd /c "$WIN_PATH" "$@" >> "$LOG_FILE" 2>&1 || RC=$?
+    ;;
+  reg)
+    WIN_PATH="$(winepath -w "$TARGET_ABS" 2>/dev/null || printf '%s' "$TARGET_ABS")"
+    wine regedit "$WIN_PATH" >> "$LOG_FILE" 2>&1 || RC=$?
+    ;;
+  *)
+    wine start /unix /wait "$TARGET_ABS" "$@" >> "$LOG_FILE" 2>&1 || RC=$?
+    ;;
+esac
+
+if [ "$RC" -ne 0 ] && [ "$RC" -ne 1602 ]; then
+  notify_error "L'application Windows '$(basename "$TARGET_ABS")' s'est terminée avec le code $RC.\nEssayez 'Installer Runtimes (vcrun2022/DXVK)' dans l'Exécuteur Win32."
+fi
+exit "$RC"
+EOFWIN32
+chmod +x "$TARGET_ROOT/usr/local/bin/aetheros-win32-launch.sh"
+
 cat > "$TARGET_ROOT/usr/local/bin/aetheros-autostart.sh" << 'EOFSTART'
 #!/bin/sh
 if ! pgrep -f "aetheros-desktop-server.py" >/dev/null 2>&1; then
@@ -719,7 +876,8 @@ command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_
 plasma-apply-lookandfeel -a org.aetheros.cyberglass.desktop 2>/dev/null || lookandfeeltool -a org.aetheros.cyberglass.desktop 2>/dev/null || plasma-apply-lookandfeel -a org.kde.breezedark.desktop 2>/dev/null || true
 plasma-apply-colorscheme AetherOSCyberGlass 2>/dev/null || true
 plasma-apply-wallpaperimage /usr/share/wallpapers/aetheros.svg 2>/dev/null || true
-xdg-mime default aetheros-win32-runner.desktop application/x-ms-dos-executable application/x-msi application/x-msdownload application/vnd.microsoft.portable-executable 2>/dev/null || true
+xdg-mime default aetheros-win32-runner.desktop application/x-ms-dos-executable application/x-msi application/x-msdownload application/vnd.microsoft.portable-executable application/x-bat 2>/dev/null || true
+[ ! -f "$HOME/.aetheros-wine/.aetheros-base-ok" ] && nohup /usr/local/bin/aetheros-win32-launch.sh --init-only >/dev/null 2>&1 &
 sleep 2
 pgrep -f "aetheros-open" >/dev/null 2>&1 || nohup /usr/local/bin/aetheros-open.sh "http://127.0.0.1:3411/index.html" >/dev/null 2>&1 &
 EOFSTART
@@ -793,7 +951,7 @@ printf '[Unit]\nDescription=AetherOS Auto-Security\nAfter=network-online.target\
 printf '[Unit]\nDescription=Daily AetherOS Security & Lyra AI Update\n[Timer]\nOnCalendar=daily\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$TARGET_ROOT/etc/systemd/system/aetheros-autoupdate.timer"
 ln -sf /etc/systemd/system/aetheros-autoupdate.timer "$TARGET_ROOT/etc/systemd/system/timers.target.wants/aetheros-autoupdate.timer"
 
-printf '[Desktop Entry]\nType=Application\nName=AetherOS Win32 (.exe)\nExec=wine start /unix %%f\nIcon=application-x-ms-dos-executable\nMimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-ne-executable;\n' > "$TARGET_ROOT/usr/share/applications/aetheros-win32-runner.desktop"
+printf '[Desktop Entry]\nType=Application\nName=AetherOS Win32 (.exe / .msi)\nExec=/usr/local/bin/aetheros-win32-launch.sh %%f\nIcon=application-x-ms-dos-executable\nTerminal=false\nMimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-ne-executable;application/x-bat;\n' > "$TARGET_ROOT/usr/share/applications/aetheros-win32-runner.desktop"
 printf '[Desktop Entry]\nType=Application\nName=AetherOS 24.11 (CD-Tech)\nExec=/usr/local/bin/aetheros-autostart.sh\nX-KDE-autostart-after=panel\n' > "$TARGET_ROOT/etc/xdg/autostart/aetheros.desktop"
 cp "$TARGET_ROOT/etc/xdg/autostart/aetheros.desktop" "$TARGET_ROOT/etc/skel/.config/autostart/aetheros.desktop"
 cp "$TARGET_ROOT/etc/xdg/autostart/aetheros.desktop" "$TARGET_ROOT/etc/skel/Desktop/AetherOS.desktop"
@@ -829,8 +987,12 @@ if [ -f "$TARGET_ROOT/etc/default/grub" ]; then
   fi
 fi
 
-echo ">>> Vérification & installation des moteurs système (Wine Win32, ClamAV, utilitaires)..."
-if [ ! -x "$TARGET_ROOT/usr/bin/wine" ]; then
+echo ">>> Vérification & installation des moteurs système (Wine Win32/64, DXVK, Winetricks, ClamAV)..."
+has_chroot_cmd() {
+  chroot "$TARGET_ROOT" /bin/sh -c "command -v \"$1\" >/dev/null 2>&1"
+}
+
+if ! has_chroot_cmd wine || ! has_chroot_cmd winetricks || ! has_chroot_cmd cabextract || ! has_chroot_cmd clamscan; then
   mount --bind /dev "$TARGET_ROOT/dev"; mount --make-private "$TARGET_ROOT/dev"
   mount --bind /dev/pts "$TARGET_ROOT/dev/pts"
   mount -t proc proc "$TARGET_ROOT/proc"
@@ -838,21 +1000,24 @@ if [ ! -x "$TARGET_ROOT/usr/bin/wine" ]; then
   mount -t tmpfs tmpfs "$TARGET_ROOT/run"
   mv "$TARGET_ROOT/etc/resolv.conf" "$WORK_DIR/resolv.orig" 2>/dev/null || true
   cp -L /etc/resolv.conf "$TARGET_ROOT/etc/resolv.conf"
-  chroot "$TARGET_ROOT" dnf install -y wine
-  chroot "$TARGET_ROOT" dnf install -y winetricks clamav brightnessctl vulkan-tools || true
+  if ! has_chroot_cmd wine; then
+    chroot "$TARGET_ROOT" dnf install -y wine
+  fi
+  chroot "$TARGET_ROOT" dnf install -y --skip-unavailable winetricks cabextract p7zip p7zip-plugins wine-mono wine-dxvk vkd3d vulkan-loader kdialog clamav brightnessctl vulkan-tools || true
+  chroot "$TARGET_ROOT" dnf install -y --skip-unavailable mesa-vulkan-drivers.i686 vulkan-loader.i686 wine-core.i686 || true
   chroot "$TARGET_ROOT" dnf clean all
   rm -f "$TARGET_ROOT/etc/resolv.conf"
   mv "$WORK_DIR/resolv.orig" "$TARGET_ROOT/etc/resolv.conf" 2>/dev/null || true
   for m in dev/pts dev proc sys run; do umount -lf "$TARGET_ROOT/$m"; done
 fi
-if [ ! -x "$TARGET_ROOT/usr/bin/wine" ]; then
+if ! has_chroot_cmd wine && ! has_chroot_cmd wine64; then
   echo "Erreur : Wine absent de l'image." >&2
   exit 1
 fi
 
 MIMEAPPS="$TARGET_ROOT/etc/xdg/mimeapps.list"
 grep -qs '^\[Default Applications\]' "$MIMEAPPS" 2>/dev/null || printf '[Default Applications]\n' >> "$MIMEAPPS"
-for type in application/x-ms-dos-executable application/x-msdownload application/vnd.microsoft.portable-executable application/x-msi application/x-ms-ne-executable; do
+for type in application/x-ms-dos-executable application/x-msdownload application/vnd.microsoft.portable-executable application/x-msi application/x-ms-ne-executable application/x-bat; do
   sed -i "\|^$type=|d" "$MIMEAPPS"
   sed -i "/^\[Default Applications\]/a $type=aetheros-win32-runner.desktop" "$MIMEAPPS"
 done

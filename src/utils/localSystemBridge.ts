@@ -6,7 +6,12 @@ export type NativeAetherTarget =
   | 'settings'
   | 'security'
   | 'clamscan'
-  | 'install_lyra';
+  | 'install_lyra'
+  | 'win32_setup'
+  | 'win32_reset'
+  | 'win32_cfg'
+  | 'win32_kill'
+  | 'win32_log';
 
 export interface AetherSystemStatus {
   hostname: string;
@@ -24,6 +29,10 @@ export interface AetherSystemStatus {
   ollamaActive: boolean;
   ollamaInstalled?: boolean;
   wineReady?: boolean;
+  winetricksReady?: boolean;
+  dxvkReady?: boolean;
+  win32PrefixInitialized?: boolean;
+  win32PrefixReady?: boolean;
   clamavReady?: boolean;
   calamaresReady: boolean;
   uptimeSec?: number;

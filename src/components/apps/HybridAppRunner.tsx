@@ -13,8 +13,20 @@ import {
   CheckCircle2,
   Sliders,
   Sparkles,
+  Wrench,
+  FileText,
+  FolderSearch,
 } from 'lucide-react';
 import { ExecutableTargetId, HybridPackage } from '../../types/os';
+import {
+  AetherSystemStatus,
+  fetchRealTelemetry,
+  isRunningOnAetherOsHost,
+  launchNativeAetherApp,
+  launchRealWineExe,
+  listRealDirectory,
+  RealFsItem,
+} from '../../utils/localSystemBridge';
 
 interface HybridAppRunnerProps {
   activeTarget: ExecutableTargetId;
@@ -38,6 +50,69 @@ export const HybridAppRunner: React.FC<HybridAppRunnerProps> = ({
   const [meshComplexity, setMeshComplexity] = useState<number>(3);
   const [fpsCount, setFpsCount] = useState<number>(142);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Native AetherOS Win32 / Wine64 runtime bridge state (active when served on 127.0.0.1:3411)
+  const isNativeHost = isRunningOnAetherOsHost();
+  const [nativeStatus, setNativeStatus] = useState<AetherSystemStatus | null>(null);
+  const [exePathInput, setExePathInput] = useState<string>('');
+  const [discoveredExes, setDiscoveredExes] = useState<RealFsItem[]>([]);
+  const [win32Notice, setWin32Notice] = useState<string | null>(null);
+
+  const refreshWin32Host = async () => {
+    if (!isNativeHost) return;
+    const st = await fetchRealTelemetry();
+    if (st) {
+      setNativeStatus(st);
+    }
+    const home = st?.homeDir;
+    const candidates = [home, home ? `${home}/Downloads` : undefined, home ? `${home}/Téléchargements` : undefined, home ? `${home}/Desktop` : undefined].filter(
+      (p): p is string => Boolean(p)
+    );
+    const found: RealFsItem[] = [];
+    for (const dir of candidates) {
+      const listing = await listRealDirectory(dir);
+      if (listing?.ok) {
+        for (const item of listing.items) {
+          if (!item.isDir && ['exe', 'msi', 'bat', 'cmd'].includes(item.ext.toLowerCase())) {
+            if (!found.some((x) => x.path === item.path)) {
+              found.push(item);
+            }
+          }
+        }
+      }
+    }
+    setDiscoveredExes(found.slice(0, 12));
+  };
+
+  useEffect(() => {
+    if (!isNativeHost) return;
+    void refreshWin32Host();
+  }, [isNativeHost]);
+
+  const handleLaunchWin32Exe = async (targetPath: string) => {
+    const clean = targetPath.trim();
+    if (!clean) {
+      setWin32Notice('Saisis ou sélectionne un chemin .exe / .msi dans ton dossier $HOME.');
+      return;
+    }
+    const ok = await launchRealWineExe(clean);
+    setWin32Notice(
+      ok
+        ? `Exécution lancée via Wine64 + DXVK (${clean.split('/').pop()}).`
+        : 'Impossible de lancer le fichier (vérifie le chemin dans $HOME et les extensions .exe/.msi/.bat).'
+    );
+  };
+
+  const handleWin32Tool = async (
+    action: 'win32_setup' | 'win32_reset' | 'win32_cfg' | 'win32_kill' | 'win32_log',
+    label: string
+  ) => {
+    const ok = await launchNativeAetherApp(action);
+    setWin32Notice(ok ? `${label} exécuté.` : `Action indisponible (${label}).`);
+    if (action === 'win32_setup' || action === 'win32_reset') {
+      setTimeout(() => void refreshWin32Host(), 2000);
+    }
+  };
 
   // Interactive state for Podman & Docker Engine (Linux ELF)
   const [containers, setContainers] = useState([
@@ -213,7 +288,110 @@ export const HybridAppRunner: React.FC<HybridAppRunnerProps> = ({
       </div>
 
       {/* Main Interactive Application Workspace */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {isNativeHost && (
+          <div className="rounded-xl border border-amber-500/35 bg-slate-900/85 p-3.5 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-amber-300 flex items-center gap-1.5">
+                  <Cpu className="w-4 h-4" />
+                  Moteur Win32 / Wine64 Natif (~/.aetheros-wine)
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5 font-mono">
+                  Wine: {nativeStatus?.wineReady ? 'OK' : 'Absent'} · Préfixe:{' '}
+                  {nativeStatus?.win32PrefixReady
+                    ? 'Complet (vcrun2022 + DXVK)'
+                    : nativeStatus?.win32PrefixInitialized
+                    ? 'Base Win64 initialisée'
+                    : 'Auto-init au lancement'}{' '}
+                  · DXVK: {nativeStatus?.dxvkReady ? 'Actif' : 'Standard'}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  onClick={() => void handleWin32Tool('win32_setup', 'Installation Runtimes vcrun2022 + DXVK')}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold flex items-center gap-1"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Installer Runtimes (vcrun2022/DXVK)
+                </button>
+                <button
+                  onClick={() => void handleWin32Tool('win32_cfg', 'Configuration winecfg')}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  winecfg
+                </button>
+                <button
+                  onClick={() => void handleWin32Tool('win32_log', 'Ouverture journal Wine')}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Logs Wine
+                </button>
+                <button
+                  onClick={() => void handleWin32Tool('win32_kill', 'Arrêt processus Win32')}
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/80 border border-rose-500/40 text-rose-200 flex items-center gap-1"
+                >
+                  <Square className="w-3 h-3" />
+                  Stopper .exe
+                </button>
+                <button
+                  onClick={() => void handleWin32Tool('win32_reset', 'Réinitialisation préfixe Win64')}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Réparer Préfixe
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={exePathInput}
+                onChange={(e) => setExePathInput(e.target.value)}
+                placeholder={`${nativeStatus?.homeDir || '/home/liveuser'}/Downloads/setup.exe`}
+                className="flex-1 min-w-[240px] px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 font-mono focus:outline-none focus:border-amber-500"
+              />
+              <button
+                onClick={() => void handleLaunchWin32Exe(exePathInput)}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Exécuter .exe / .msi
+              </button>
+              <button
+                onClick={() => void refreshWin32Host()}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1"
+                title="Scanner $HOME / Downloads / Desktop"
+              >
+                <FolderSearch className="w-3.5 h-3.5" />
+                Scanner
+              </button>
+            </div>
+
+            {discoveredExes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400 mr-1">Détectés dans $HOME :</span>
+                {discoveredExes.map((item) => (
+                  <button
+                    key={item.path}
+                    onClick={() => {
+                      setExePathInput(item.path);
+                      void handleLaunchWin32Exe(item.path);
+                    }}
+                    className="px-2 py-1 rounded bg-slate-950 hover:bg-amber-500/15 border border-slate-800 hover:border-amber-500/40 text-amber-300 font-mono text-[11px]"
+                  >
+                    {item.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {win32Notice && <div className="text-[11px] text-sky-300 font-mono">{win32Notice}</div>}
+          </div>
+        )}
         {/* 1. BLENDER 4.3 (LINUX ELF) OR DIRECTX 12 BENCHMARK (WINDOWS .EXE) */}
         {(activeTarget === 'pkg-blender' ||
           activeTarget === 'pkg-cyber-dx12' ||
