@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Orbitron', 'Rajdhani', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: 'Rajdhani', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --cyber-cyan: #00f0ff;
+    --cyber-yellow: #fcee0a;
+    --cyber-crimson: #ff2a6d;
+    --cyber-obsidian: #060913;
+    --cyber-panel: #0b101d;
+  }
+
+  body, button, input, select, textarea {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+  }
+
+  body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    user-select: none;
+    overflow: hidden;
+    background-color: var(--cyber-obsidian);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    letter-spacing: 0.04em;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Futuristic Cyberpunk Chamfered Corners (45-degree precision cut) */
+.cyber-chamfer {
+  clip-path: polygon(
+    0 10px,
+    10px 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    0 calc(100% - 10px)
+  );
+}
+
+.cyber-chamfer-sm {
+  clip-path: polygon(
+    0 6px,
+    6px 0,
+    100% 0,
+    100% calc(100% - 6px),
+    calc(100% - 6px) 100%,
+    0 100%
+  );
+}
+
+/* Subtle Optical HUD Micro-Grid & Scanline Layer */
+.cyber-grid-overlay {
+  background-image:
+    linear-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+.cyber-scanlines {
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 240, 255, 0.018) 0px,
+    rgba(0, 240, 255, 0.018) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+/* Restrained Neon Rim Glow Utilities */
+.cyber-glow-cyan {
+  box-shadow:
+    0 0 0 1px rgba(0, 240, 255, 0.45),
+    0 0 28px rgba(0, 240, 255, 0.14),
+    0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.cyber-glow-yellow {
+  box-shadow:
+    0 0 0 1px rgba(252, 238, 10, 0.65),
+    0 0 20px rgba(252, 238, 10, 0.22);
+}
+
+/* Futuristic thin cyan scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(6, 9, 19, 0.45);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 240, 255, 0.3);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 240, 255, 0.6);
+}
+
+/* Translucent Cyberpunk 2077 Glass Window Surface Overrides */
+.cyber-glass-window > div {
+  background-color: transparent !important;
+}
+
+.dark .cyber-glass-window .dark\:bg-slate-900,
+.dark .cyber-glass-window .bg-slate-900,
+.dark .cyber-glass-window .dark\:bg-\[\#070b15\],
+.dark .cyber-glass-window .bg-\[\#1e1e1e\],
+.dark .cyber-glass-window .bg-\[\#252526\] {
+  background-color: rgba(7, 13, 28, 0.36) !important;
+}
+
+.dark .cyber-glass-window .dark\:bg-slate-950,
+.dark .cyber-glass-window .bg-slate-950,
+.dark .cyber-glass-window .dark\:bg-slate-950\/70,
+.dark .cyber-glass-window .dark\:bg-slate-950\/60,
+.dark .cyber-glass-window .dark\:bg-slate-900\/95,
+.dark .cyber-glass-window .dark\:bg-slate-900\/90,
+.dark .cyber-glass-window .bg-slate-900\/90,
+.dark .cyber-glass-window .dark\:bg-\[\#0b101d\],
+.dark .cyber-glass-window .dark\:bg-\[\#0b1222\],
+.dark .cyber-glass-window .dark\:bg-\[\#060913\],
+.dark .cyber-glass-window .bg-\[\#050811\],
+.dark .cyber-glass-window .bg-\[\#181818\] {
+  background-color: rgba(5, 10, 24, 0.44) !important;
+}
+
+.dark .cyber-glass-window .dark\:bg-slate-800,
+.dark .cyber-glass-window .bg-slate-800 {
+  background-color: rgba(15, 25, 48, 0.5) !important;
+}
+
+:not(.dark) > body .cyber-glass-window .bg-white,
+:not(.dark) > body .cyber-glass-window .bg-slate-50,
+:not(.dark) > body .cyber-glass-window .bg-slate-50\/80 {
+  background-color: rgba(255, 255, 255, 0.44) !important;
+}
+
+:not(.dark) > body .cyber-glass-window .bg-slate-100 {
+  background-color: rgba(241, 245, 249, 0.48) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

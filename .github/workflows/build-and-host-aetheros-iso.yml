@@ -1,0 +1,87 @@
+name: Build & Host AetherOS 24.11 ISO
+
+on:
+  workflow_dispatch:
+    inputs:
+      distro_name:
+        description: "Nom de l'OS"
+        required: true
+        default: "AetherOS 24.11 Hybrid"
+      nobara_url:
+        description: "URL ISO source Nobara 44"
+        required: true
+        default: "https://nobara-images.nobaraproject.org/Nobara-44-Desktop-2026-12-11.iso"
+
+jobs:
+  build-and-upload-iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & compiler l'interface AetherOS (dist/)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build frontend React/Vite -> dist/
+        run: |
+          npm ci
+          npm run build
+          rm -rf node_modules
+
+      - name: Libérer de l'espace disque (~45 Go) sur le runner Ubuntu
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache /usr/share/swift /opt/az /usr/local/share/powershell /usr/share/kotlinc || true
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h
+
+      - name: Installer squashfs-tools, xorriso et utilitaires
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools xorriso curl python3-venv unzip
+
+      - name: Compiler l'ISO AetherOS 24.11 (SquashFS natif + UEFI/BIOS Ventoy)
+        env:
+          DISTRO_NAME: ${{ github.event.inputs.distro_name }}
+          NOBARA_URL: ${{ github.event.inputs.nobara_url }}
+          OUTPUT_ISO: AetherOS-24.11-Hybrid-x86_64.iso
+        run: |
+          sudo -E bash scripts/build-aetheros-iso.sh /tmp/nobara-source.iso
+          sudo chown -f "$(id -u):$(id -g)" AetherOS-24.11-Hybrid-x86_64.iso AetherOS-24.11-Hybrid-x86_64.iso.sha256
+          if [ ! -s AetherOS-24.11-Hybrid-x86_64.iso.sha256 ]; then sha256sum AetherOS-24.11-Hybrid-x86_64.iso > AetherOS-24.11-Hybrid-x86_64.iso.sha256; fi
+          cat AetherOS-24.11-Hybrid-x86_64.iso.sha256
+
+      - name: Héberger l'ISO sur Hugging Face (Gratuit 50 Go · Lien Direct)
+        if: ${{ secrets.HF_TOKEN != '' && secrets.HF_REPO != '' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO: ${{ secrets.HF_REPO }}
+          HF_HUB_ENABLE_HF_TRANSFER: "1"
+        run: |
+          python3 -m venv /tmp/hf-venv
+          /tmp/hf-venv/bin/pip install --no-cache-dir huggingface_hub hf_transfer
+          /tmp/hf-venv/bin/python - << 'EOF'
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          repo_id = os.environ["HF_REPO"]
+          api.create_repo(repo_id=repo_id, repo_type="dataset", exist_ok=True, private=False)
+          for fname in ["AetherOS-24.11-Hybrid-x86_64.iso", "AetherOS-24.11-Hybrid-x86_64.iso.sha256"]:
+              api.upload_file(path_or_fileobj=fname, path_in_repo=fname, repo_id=repo_id, repo_type="dataset")
+          print(f"✅ Lien direct ISO : https://huggingface.co/datasets/{repo_id}/resolve/main/AetherOS-24.11-Hybrid-x86_64.iso")
+          EOF
+
+      - name: Héberger l'ISO sur Cloudflare R2 (Optionnel · 10 Go Gratuits)
+        if: ${{ secrets.R2_BUCKET != '' && secrets.R2_ENDPOINT != '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        run: |
+          curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+          unzip -q /tmp/awscliv2.zip -d /tmp && sudo /tmp/aws/install
+          aws s3 cp AetherOS-24.11-Hybrid-x86_64.iso "s3://${R2_BUCKET}/AetherOS-24.11-Hybrid-x86_64.iso" --endpoint-url "${R2_ENDPOINT}"
+          aws s3 cp AetherOS-24.11-Hybrid-x86_64.iso.sha256 "s3://${R2_BUCKET}/AetherOS-24.11-Hybrid-x86_64.iso.sha256" --endpoint-url "${R2_ENDPOINT}"

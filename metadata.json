@@ -1,0 +1,6 @@
+{
+  "name": "AetherOS — Hybrid Linux & Windows Environment",
+  "description": "Système d'exploitation hybride unifiant l'ergonomie Fluent et la compatibilité native Windows (.exe via Proton/Win32) avec la puissance, la sécurité et le gestionnaire de paquets d'un noyau Linux.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
