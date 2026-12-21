@@ -19,6 +19,7 @@ import {
   buildSector774FallbackScript,
 } from '../../utils/aetherIsoPatcher';
 import isoBuilderScriptRaw from '../../../scripts/build-aetheros-iso.sh?raw';
+import { isRunningOnAetherOsHost, launchNativeAetherApp } from '../../utils/localSystemBridge';
 
 interface DistroBuilderAppProps {
   config: DistroConfig;
@@ -99,7 +100,7 @@ window_management = "Wayland + Hyprland Tiling + Windows 11 Aero Snap (1/2 & 1/4
 
 [local_ai_lyra_and_ollama]
 assistant = "Lyra IA Locale (Moteur NLU CD-Tech + Réveil Vocal 'Dis Lyra')"
-ollama_bridge = "http://127.0.0.1:11434 (Loopback Sécurisé · OLLAMA_ORIGINS=*)"
+ollama_bridge = "http://127.0.0.1:11434 (Loopback Sécurisé · OLLAMA_ORIGINS=http://127.0.0.1:3411)"
 default_llm_model = "llama3.2"
 lyra_auto_update = "Quotidienne signée CD-Tech + mise à jour modèle Ollama"
 
@@ -228,7 +229,7 @@ sudo tee /usr/local/bin/aetheros-autostart.sh > /dev/null << 'EOFSTART'
 if ! pgrep -f "http.server 3411" >/dev/null 2>&1; then
   nohup python3 -m http.server 3411 --bind 127.0.0.1 --directory /usr/share/aetheros >/dev/null 2>&1 &
 fi
-command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="*" nohup ollama serve >/dev/null 2>&1 &)
+command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="http://127.0.0.1:3411" nohup ollama serve >/dev/null 2>&1 &)
 lookandfeeltool -a org.kde.breezedark.desktop 2>/dev/null || plasma-apply-lookandfeel -a org.kde.breezedark.desktop 2>/dev/null || true
 plasma-apply-wallpaperimage /usr/share/wallpapers/aetheros.svg 2>/dev/null || true
 sleep 2
@@ -255,7 +256,7 @@ fi
 if ! command -v ollama >/dev/null 2>&1; then
   curl -fsSL https://ollama.com/install.sh | sh || true
 fi
-printf '[Service]\\nEnvironment="OLLAMA_ORIGINS=*"\\n' | sudo tee /etc/systemd/system/ollama.service.d/aetheros-cors.conf >/dev/null
+printf '[Service]\\nEnvironment="OLLAMA_ORIGINS=http://127.0.0.1:3411"\\n' | sudo tee /etc/systemd/system/ollama.service.d/aetheros-cors.conf >/dev/null
 sudo systemctl daemon-reload 2>/dev/null || true
 sudo systemctl enable --now ollama 2>/dev/null || true
 command -v ollama >/dev/null 2>&1 && nohup sh -c 'ollama pull llama3.2' >/dev/null 2>&1 &
@@ -300,10 +301,9 @@ nohup /usr/local/bin/aetheros-autostart.sh >/dev/null 2>&1 &`;
   };
 
   const generateHostingWorkflowYml = () => `# ============================================================================
-# COMPILATION ISO NATIVE (SQUASHFS + XORRISO) + HÉBERGEMENT GRATUIT 50 GO
+# COMPILATION ISO NATIVE (SQUASHFS + XORRISO) + ARTIFACT GITHUB / HUGGING FACE
 # GitHub Actions compile l'interface (dist/), l'injecte dans SquashFS Nobara 44
-# (~8,3 Go) puis l'héberge sur Hugging Face Datasets (lien direct sans login).
-# Secrets GitHub requis : HF_TOKEN + HF_REPO (ex: MonCompte/aetheros-iso)
+# (~8,3 Go) puis fournit l'ISO dans Artifacts (ou Hugging Face si secrets definis).
 # ============================================================================
 name: Build & Host AetherOS 24.11 ISO
 on:
@@ -312,13 +312,16 @@ jobs:
   build-and-upload-iso:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      HF_TOKEN: \${{ secrets.HF_TOKEN }}
+      HF_REPO: \${{ secrets.HF_REPO }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Build interface AetherOS (dist/)
-        run: npm ci && npm run build && rm -rf node_modules
+        run: npm install --no-audit --no-fund && npm run build && rm -rf node_modules
       - name: Libérer ~45 Go disque
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache /usr/share/swift /opt/az /usr/local/share/powershell /usr/share/kotlinc || true
@@ -335,10 +338,8 @@ jobs:
           if [ ! -s AetherOS-24.11-Hybrid-x86_64.iso.sha256 ]; then sha256sum AetherOS-24.11-Hybrid-x86_64.iso > AetherOS-24.11-Hybrid-x86_64.iso.sha256; fi
           cat AetherOS-24.11-Hybrid-x86_64.iso.sha256
       - name: Héberger sur Hugging Face Datasets (50 Go Gratuit · Lien Direct)
-        if: \${{ secrets.HF_TOKEN != '' && secrets.HF_REPO != '' }}
+        if: env.HF_TOKEN != '' && env.HF_REPO != ''
         env:
-          HF_TOKEN: \${{ secrets.HF_TOKEN }}
-          HF_REPO: \${{ secrets.HF_REPO }}
           HF_HUB_ENABLE_HF_TRANSFER: "1"
         run: |
           python3 -m venv /tmp/hf-venv
@@ -352,7 +353,16 @@ jobs:
           for fname in ["AetherOS-24.11-Hybrid-x86_64.iso", "AetherOS-24.11-Hybrid-x86_64.iso.sha256"]:
               api.upload_file(path_or_fileobj=fname, path_in_repo=fname, repo_id=repo_id, repo_type="dataset")
           print(f"Lien direct : https://huggingface.co/datasets/{repo_id}/resolve/main/AetherOS-24.11-Hybrid-x86_64.iso")
-          EOF`;
+          EOF
+      - name: Téléchargement direct GitHub Artifact (AetherOS-ISO)
+        if: env.HF_TOKEN == '' || env.HF_REPO == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherOS-ISO
+          path: |
+            AetherOS-24.11-Hybrid-x86_64.iso
+            AetherOS-24.11-Hybrid-x86_64.iso.sha256
+          retention-days: 7`;
 
   const generatePowerShellBuilderPs1 = () => {
     const slug = safeDistroName.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '') || 'aetheros';
@@ -898,6 +908,16 @@ Write-Host "SHA-256   : ${isoSha256}" -ForegroundColor Green`;
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isRunningOnAetherOsHost() && (
+              <button
+                onClick={() => void launchNativeAetherApp('calamares')}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold bg-fuchsia-600 hover:bg-fuchsia-500 text-white flex items-center gap-2 transition-colors shadow-lg whitespace-nowrap"
+              >
+                <HardDrive className="w-4 h-4" />
+                <span>Installer sur SSD (Calamares)</span>
+              </button>
+            )}
+
             <label className="px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-2 transition-colors shadow-lg whitespace-nowrap cursor-pointer">
               <Disc className="w-4 h-4" />
               <span>Patcher mon ISO Nobara 44 → Ventoy AetherOS (1 sec)</span>

@@ -84,13 +84,14 @@ export async function checkOllamaConnection(rawEndpoint: string): Promise<Ollama
     return { ok: true, endpoint: safeEndpoint, models };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const originHint = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:3411';
     return {
       ok: false,
       endpoint: safeEndpoint,
       models: [],
       error: isAbort
-        ? 'Délai dépassé : démarrez Ollama localement avec OLLAMA_ORIGINS="*" ollama serve.'
-        : 'Ollama local injoignable (vérifiez OLLAMA_ORIGINS="*" ollama serve sur le port 11434).',
+        ? `Délai dépassé : démarrez Ollama localement avec OLLAMA_ORIGINS="${originHint}" ollama serve.`
+        : `Ollama local injoignable (vérifiez OLLAMA_ORIGINS="${originHint}" ollama serve sur le port 11434).`,
     };
   } finally {
     window.clearTimeout(timeout);

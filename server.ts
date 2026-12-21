@@ -172,7 +172,7 @@ function buildEmbeddedCloudConfigSector774(appOriginUrl: string): {
     '      #!/bin/bash',
     '      plasma-apply-lookandfeel -a org.kde.breezedark.desktop 2>/dev/null || true',
     '      plasma-apply-wallpaperimage /usr/share/wallpapers/aetheros.svg 2>/dev/null || true',
-    '      command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="*" nohup ollama serve >/dev/null 2>&1 &)',
+    '      command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="http://127.0.0.1:3411" nohup ollama serve >/dev/null 2>&1 &)',
     `      curl -fsSL -m 4 ${appOriginUrl}/aetheros | bash 2>/dev/null || firefox --kiosk "${appOriginUrl}" 2>/dev/null &`,
     '  - path: /etc/xdg/autostart/aetheros.desktop',
     '    content: |',
@@ -334,7 +334,7 @@ sudo chmod +x /usr/local/bin/aetheros-open.sh
 sudo tee /usr/local/bin/aetheros-autostart.sh > /dev/null << 'EOFSTART'
 #!/bin/sh
 pgrep -f "http.server 3411" >/dev/null 2>&1 || python3 -m http.server 3411 --bind 127.0.0.1 --directory /usr/share/aetheros >/dev/null 2>&1 &
-command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="*" nohup ollama serve >/dev/null 2>&1 &)
+command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="http://127.0.0.1:3411" nohup ollama serve >/dev/null 2>&1 &)
 lookandfeeltool -a org.kde.breezedark.desktop 2>/dev/null || plasma-apply-lookandfeel -a org.kde.breezedark.desktop 2>/dev/null || true
 plasma-apply-wallpaperimage /usr/share/wallpapers/aetheros.svg 2>/dev/null || true
 sleep 2
@@ -352,11 +352,11 @@ EOFDESK
 
 sudo rm -f /etc/xdg/autostart/*nobara* /etc/xdg/autostart/org.kde.plasma-welcome.desktop 2>/dev/null || true
 
-printf '[Service]\\nEnvironment="OLLAMA_ORIGINS=*"\\n' | sudo tee /etc/systemd/system/ollama.service.d/aetheros-cors.conf >/dev/null
+printf '[Service]\\nEnvironment="OLLAMA_ORIGINS=http://127.0.0.1:3411"\\n' | sudo tee /etc/systemd/system/ollama.service.d/aetheros-cors.conf >/dev/null
 if command -v ollama >/dev/null 2>&1; then
   sudo systemctl daemon-reload 2>/dev/null || true
   sudo systemctl enable --now ollama 2>/dev/null || true
-  pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="*" nohup ollama serve >/dev/null 2>&1 &
+  pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="http://127.0.0.1:3411" nohup ollama serve >/dev/null 2>&1 &
 fi
 
 sudo tee /usr/local/bin/aetheros-autoupdate.sh > /dev/null << 'EOFUPD'

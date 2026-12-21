@@ -92,6 +92,7 @@ import {
   DEFAULT_OLLAMA_CONFIG,
   sanitizeLocalOllamaEndpoint,
 } from './utils/ollamaClient';
+import { launchNativeAetherApp, NativeAetherTarget } from './utils/localSystemBridge';
 
 const DEFAULT_THEME_STATE: OSThemeState = {
   themePresetId: 'cyberpunk-2077',
@@ -970,6 +971,18 @@ export default function App() {
   };
 
   const openOrToggleApp = (id: AppId, forceOpen = false) => {
+    const nativeTargetMap: Partial<Record<AppId, NativeAetherTarget>> = {
+      terminal: 'terminal',
+      files: 'files',
+      brave: 'brave',
+      control: 'settings',
+    };
+    const nativeTarget = nativeTargetMap[id];
+    const currentWin = windows.find((w) => w.id === id);
+    if (nativeTarget && (forceOpen || !currentWin?.isOpen)) {
+      void launchNativeAetherApp(nativeTarget);
+    }
+
     setWindows((prev) => {
       const maxZ = prev.reduce((m, w) => Math.max(m, w.zIndex), 10);
       return prev.map((w) => {

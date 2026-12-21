@@ -517,7 +517,7 @@ export function buildNobaraInitrdCpioSectors20To31(
     'cat > "$S/usr/local/bin/aetheros-autostart.sh" << "EOF"',
     '#!/bin/sh',
     'pgrep -f "http.server 3411" >/dev/null 2>&1 || python3 -m http.server 3411 --bind 127.0.0.1 --directory /usr/share/aetheros >/dev/null 2>&1 &',
-    'command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="*" nohup ollama serve >/dev/null 2>&1 &)',
+    'command -v ollama >/dev/null 2>&1 && (pgrep -x ollama >/dev/null 2>&1 || OLLAMA_ORIGINS="http://127.0.0.1:3411" nohup ollama serve >/dev/null 2>&1 &)',
     'plasma-apply-lookandfeel -a org.kde.breezedark.desktop 2>/dev/null || true',
     'plasma-apply-wallpaperimage /usr/share/wallpapers/aetheros.svg 2>/dev/null || true',
     'xdg-mime default aetheros-win32-runner.desktop application/x-ms-dos-executable application/x-msi application/x-msdownload 2>/dev/null || true',

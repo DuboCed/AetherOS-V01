@@ -1131,7 +1131,8 @@ export const LyraAssistantApp: React.FC<LyraAssistantAppProps> = ({
     new Set([...ollamaModels, ollamaConfig.model, ...RECOMMENDED_OLLAMA_MODELS].filter(Boolean))
   );
 
-  const ollamaServeCommand = `OLLAMA_ORIGINS="*" ollama serve`;
+  const ollamaOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:3411';
+  const ollamaServeCommand = `OLLAMA_ORIGINS="${ollamaOrigin}" ollama serve`;
 
   const copyOllamaCmd = () => {
     navigator.clipboard?.writeText(ollamaServeCommand).catch(() => undefined);

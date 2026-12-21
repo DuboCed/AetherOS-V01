@@ -251,6 +251,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(404, {"error": "Not found"})
             return
         ctype = (self.headers.get("Content-Type") or "").lower()
+        origin = self.headers.get("Origin")
+        if origin and origin not in ("http://127.0.0.1:3411", "http://localhost:3411"):
+            self._send_json(403, {"ok": False, "error": "Forbidden origin"})
+            return
         if self.headers.get("Host") not in ("127.0.0.1:3411", "localhost:3411") or not ctype.startswith("application/json"):
             self._send_json(403, {"ok": False, "error": "Forbidden"})
             return
@@ -364,7 +368,8 @@ if [ ! -x "$TARGET_ROOT/usr/bin/wine" ]; then
   mount -t tmpfs tmpfs "$TARGET_ROOT/run"
   mv "$TARGET_ROOT/etc/resolv.conf" "$WORK_DIR/resolv.orig" 2>/dev/null || true
   cp -L /etc/resolv.conf "$TARGET_ROOT/etc/resolv.conf"
-  chroot "$TARGET_ROOT" dnf install -y wine winetricks
+  chroot "$TARGET_ROOT" dnf install -y wine
+  chroot "$TARGET_ROOT" dnf install -y winetricks || true
   chroot "$TARGET_ROOT" dnf clean all
   rm -f "$TARGET_ROOT/etc/resolv.conf"
   mv "$WORK_DIR/resolv.orig" "$TARGET_ROOT/etc/resolv.conf" 2>/dev/null || true
@@ -381,6 +386,13 @@ for type in application/x-ms-dos-executable application/x-msdownload application
   sed -i "\|^$type=|d" "$MIMEAPPS"
   sed -i "/^\[Default Applications\]/a $type=aetheros-win32-runner.desktop" "$MIMEAPPS"
 done
+mkdir -p "$TARGET_ROOT/etc/skel/.config"
+cp "$MIMEAPPS" "$TARGET_ROOT/etc/skel/.config/mimeapps.list" 2>/dev/null || true
+if [ -d "$TARGET_ROOT/home/liveuser" ]; then
+  mkdir -p "$TARGET_ROOT/home/liveuser/.config"
+  cp "$MIMEAPPS" "$TARGET_ROOT/home/liveuser/.config/mimeapps.list" 2>/dev/null || true
+  chown --reference="$TARGET_ROOT/home/liveuser" "$TARGET_ROOT/home/liveuser/.config/mimeapps.list" || true
+fi
 
 if [ -n "$ROOTFS_IMG" ]; then
   umount "$WORK_DIR/rootfs_mnt"
