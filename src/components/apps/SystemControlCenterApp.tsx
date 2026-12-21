@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -15,6 +15,12 @@ import {
   Play,
   RotateCcw,
 } from 'lucide-react';
+import {
+  AetherSystemStatus,
+  fetchRealTelemetry,
+  isRunningOnAetherOsHost,
+  launchNativeAetherApp,
+} from '../../utils/localSystemBridge';
 
 interface SystemControlCenterAppProps {
   onNotify: (msg: string) => void;
@@ -67,6 +73,14 @@ export const SystemControlCenterApp: React.FC<SystemControlCenterAppProps> = ({
   const [activeTab, setActiveTab] = useState<
     'audit' | 'defender' | 'updates' | 'drivers' | 'disks' | 'toolbox'
   >('audit');
+  const [realTelemetry, setRealTelemetry] = useState<AetherSystemStatus | null>(null);
+
+  useEffect(() => {
+    if (!isRunningOnAetherOsHost()) return;
+    void fetchRealTelemetry().then((tel) => {
+      if (tel) setRealTelemetry(tel);
+    });
+  }, []);
 
   // 0. FULL OS SECURITY, KERNEL & STABILITY AUDIT STATE
   const [isAuditingOs, setIsAuditingOs] = useState(false);
@@ -101,6 +115,9 @@ export const SystemControlCenterApp: React.FC<SystemControlCenterAppProps> = ({
   const [lastScanText, setLastScanText] = useState('Aujourd’hui · 0 menace détectée');
 
   const runDefenderScan = (mode: 'Rapide' | 'Complet (ELF + .exe)') => {
+    if (isRunningOnAetherOsHost() && mode.startsWith('Complet')) {
+      void launchNativeAetherApp('clamscan');
+    }
     setIsScanning(true);
     setScanProgress(12);
     setFilesScanned(14200);
@@ -166,6 +183,9 @@ export const SystemControlCenterApp: React.FC<SystemControlCenterAppProps> = ({
   const [installingUpdates, setInstallingUpdates] = useState(false);
 
   const installAllPendingUpdates = () => {
+    if (isRunningOnAetherOsHost()) {
+      void launchNativeAetherApp('security');
+    }
     setInstallingUpdates(true);
     setTimeout(() => {
       setPatches((prev) => prev.map((p) => ({ ...p, installed: true })));
@@ -419,6 +439,38 @@ export const SystemControlCenterApp: React.FC<SystemControlCenterAppProps> = ({
             ================================================================= */}
         {activeTab === 'audit' && (
           <div className="space-y-4">
+            {realTelemetry && (
+              <div className="p-3.5 rounded-2xl border border-cyan-500/40 bg-cyan-950/25 text-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <div className="text-[10px] text-cyan-400 font-semibold">MACHINE &amp; NOYAU RÉEL</div>
+                  <div className="font-mono text-white truncate">{realTelemetry.hostname} · {realTelemetry.kernel}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-cyan-400 font-semibold">PROCESSEUR &amp; GPU</div>
+                  <div className="font-mono text-white truncate">{realTelemetry.cpuModel} · {realTelemetry.gpuName}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-cyan-400 font-semibold">RAM &amp; DISQUE RÉELS</div>
+                  <div className="font-mono text-white">{realTelemetry.ramUsedMb}/{realTelemetry.ramTotalMb} Mo · {realTelemetry.diskFreeGb} Go libres</div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] text-cyan-400 font-semibold">MOTEURS NATIFS</div>
+                    <div className="font-mono text-emerald-300">
+                      Wine:{realTelemetry.wineReady ? 'OK' : 'NON'} · ClamAV:{realTelemetry.clamavReady ? 'OK' : 'NON'}
+                    </div>
+                  </div>
+                  {!realTelemetry.ollamaInstalled && (
+                    <button
+                      onClick={() => void launchNativeAetherApp('install_lyra')}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-400 text-slate-950 font-bold text-[11px] shrink-0"
+                    >
+                      Installer Ollama
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="p-3 rounded-2xl bg-emerald-600 text-white shadow-md">

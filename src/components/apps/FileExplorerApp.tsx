@@ -29,6 +29,13 @@ import {
   X,
 } from 'lucide-react';
 import { VfsNode } from '../../types/os';
+import {
+  isRunningOnAetherOsHost,
+  launchRealWineExe,
+  listRealDirectory,
+  RealFsItem,
+  writeRealFile,
+} from '../../utils/localSystemBridge';
 
 interface FileExplorerAppProps {
   vfs: VfsNode[];
@@ -53,6 +60,11 @@ export const FileExplorerApp: React.FC<FileExplorerAppProps> = ({
   onLaunchExe,
   onCreateBtrfsSnapshot,
 }) => {
+  const isNativeHost = isRunningOnAetherOsHost();
+  const [realFsMode, setRealFsMode] = useState<boolean>(isNativeHost);
+  const [realHomeDir, setRealHomeDir] = useState<string>('/home/liveuser');
+  const [realDirPath, setRealDirPath] = useState<string>('');
+  const [realItems, setRealItems] = useState<RealFsItem[]>([]);
   const [currentPath, setCurrentPath] = useState<string>('/home/cedric');
   const [pathNotation, setPathNotation] = useState<'linux' | 'windows'>('linux');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -63,6 +75,20 @@ export const FileExplorerApp: React.FC<FileExplorerAppProps> = ({
   const [contextMenu, setContextMenu] = useState<ExplorerContextMenuState | null>(null);
   const [propertiesNode, setPropertiesNode] = useState<VfsNode | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
+
+  const loadRealFs = async (targetPath?: string) => {
+    const res = await listRealDirectory(targetPath);
+    if (!res?.ok) return;
+    setRealHomeDir(res.homeDir);
+    setRealDirPath(res.path);
+    setRealItems(res.items);
+  };
+
+  useEffect(() => {
+    if (isNativeHost && realFsMode) {
+      void loadRealFs(realDirPath || undefined);
+    }
+  }, [isNativeHost, realFsMode, realDirPath]);
 
   useEffect(() => {
     const closeMenu = () => setContextMenu(null);
@@ -77,21 +103,62 @@ export const FileExplorerApp: React.FC<FileExplorerAppProps> = ({
     }, 3400);
   };
 
+  const activeLinuxPath = realFsMode && isNativeHost ? (realDirPath || realHomeDir) : currentPath;
   const currentFolderNode = vfs.find((n) => n.linuxPath === currentPath);
   const currentWinPath =
-    currentFolderNode?.winPath ||
-    (currentPath === '/home/cedric'
-      ? 'C:\\Users\\cedric'
-      : `C:\\Users\\cedric\\${currentPath.replace('/home/cedric/', '').replace(/\//g, '\\')}`);
+    realFsMode && isNativeHost
+      ? `Z:${activeLinuxPath.replace(/\//g, '\\')}`
+      : currentFolderNode?.winPath ||
+        (currentPath === '/home/cedric'
+          ? 'C:\\Users\\cedric'
+          : `C:\\Users\\cedric\\${currentPath.replace('/home/cedric/', '').replace(/\//g, '\\')}`);
 
-  const visibleItems = vfs.filter((node) => {
+  const mappedRealNodes: VfsNode[] = realItems.map((item) => ({
+    id: `real:${item.path}`,
+    name: item.name,
+    type: item.isDir ? 'folder' : 'file',
+    extension: item.ext || undefined,
+    linuxPath: item.path,
+    winPath: `Z:${item.path.replace(/\//g, '\\')}`,
+    parentLinuxPath: activeLinuxPath,
+    size: item.isDir
+      ? 'Dossier'
+      : item.sizeBytes >= 1048576
+      ? `${(item.sizeBytes / 1048576).toFixed(1)} Mo`
+      : item.sizeBytes >= 1024
+      ? `${Math.round(item.sizeBytes / 1024)} Ko`
+      : `${item.sizeBytes} o`,
+    permissions: item.isDir ? 'drwxr-xr-x' : '-rw-r--r--',
+    subsystem: item.ext === 'exe' || item.ext === 'msi' ? 'NT-Bridge' : 'POSIX',
+    modified: new Date(item.mtime * 1000).toLocaleDateString('fr-FR'),
+  }));
+
+  const sourceNodes = realFsMode && isNativeHost ? mappedRealNodes : vfs;
+  const visibleItems = sourceNodes.filter((node) => {
     if (searchQuery.trim()) {
       return node.name.toLowerCase().includes(searchQuery.toLowerCase());
     }
-    return node.parentLinuxPath === currentPath;
+    return realFsMode && isNativeHost ? true : node.parentLinuxPath === currentPath;
   });
 
   const handleItemClick = (node: VfsNode) => {
+    if (realFsMode && isNativeHost) {
+      if (node.type === 'folder') {
+        setRealDirPath(node.linuxPath);
+        setSearchQuery('');
+      } else if (node.extension === 'exe' || node.extension === 'msi') {
+        void launchRealWineExe(node.linuxPath).then((ok) => {
+          triggerBanner(
+            ok
+              ? `Lancement natif Wine : ${node.name}`
+              : `Impossible de lancer ${node.name} via Wine`
+          );
+        });
+      } else {
+        onOpenFileInEditor(node);
+      }
+      return;
+    }
     if (node.type === 'folder') {
       setCurrentPath(node.linuxPath);
       setSearchQuery('');
@@ -132,11 +199,18 @@ export const FileExplorerApp: React.FC<FileExplorerAppProps> = ({
   const handleCreateNewFile = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFileName.trim()) return;
-    onCreateFile(
-      newFileName.trim(),
-      currentPath,
-      `# ${newFileName.trim()}\nCréé sur le sous-volume Btrfs (Compression zstd)\nChemin POSIX : ${currentPath}/${newFileName.trim()}\nChemin Windows : ${currentWinPath}\\${newFileName.trim()}\n`
-    );
+    const fname = newFileName.trim();
+    const content = `# ${fname}\nCréé sur AetherOS 24.11\nChemin POSIX : ${activeLinuxPath}/${fname}\n`;
+    if (realFsMode && isNativeHost) {
+      void writeRealFile(activeLinuxPath, fname, content).then((ok) => {
+        if (ok) {
+          void loadRealFs(activeLinuxPath);
+          triggerBanner(`Fichier réel créé sur disque : ${activeLinuxPath}/${fname}`);
+        }
+      });
+    } else {
+      onCreateFile(fname, currentPath, content);
+    }
     setNewFileName('');
     setShowNewFileModal(false);
   };
@@ -308,8 +382,21 @@ export const FileExplorerApp: React.FC<FileExplorerAppProps> = ({
           </div>
         </div>
 
-        {/* Right Controls: View Switcher (Grid/List), Search, New File */}
+        {/* Right Controls: Real FS Toggle, View Switcher (Grid/List), Search, New File */}
         <div className="flex items-center gap-2">
+          {isNativeHost && (
+            <button
+              onClick={() => setRealFsMode((v) => !v)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                realFsMode
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+              title="Basculer entre les fichiers réels sur disque (/home) et le VFS"
+            >
+              {realFsMode ? 'Disque Réel: ON' : 'Disque Réel: OFF'}
+            </button>
+          )}
           <div className="flex items-center bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-xl">
             <button
               onClick={() => setViewMode('grid')}
@@ -510,12 +597,14 @@ export const FileExplorerApp: React.FC<FileExplorerAppProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-200/70 dark:border-slate-800/80">
             <div>
               <h3 className="text-base font-bold font-display text-slate-900 dark:text-white">
-                {currentFolderNode?.name === 'cedric'
+                {realFsMode && isNativeHost
+                  ? `Disque Réel (${activeLinuxPath})`
+                  : currentFolderNode?.name === 'cedric'
                   ? 'Espace Personnel de Cédric'
                   : currentFolderNode?.name || 'Dossier'}
               </h3>
               <p className="text-xs text-slate-500 font-mono">
-                POSIX : {currentPath} · Windows : {currentWinPath} (Clic droit sur un fichier ou le fond pour le menu d'actions)
+                POSIX : {activeLinuxPath} · Windows : {currentWinPath} (Clic droit sur un fichier ou le fond pour le menu d'actions)
               </p>
             </div>
             <div className="text-xs text-slate-500 tabular-nums">

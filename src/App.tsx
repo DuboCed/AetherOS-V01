@@ -92,7 +92,14 @@ import {
   DEFAULT_OLLAMA_CONFIG,
   sanitizeLocalOllamaEndpoint,
 } from './utils/ollamaClient';
-import { launchNativeAetherApp, NativeAetherTarget } from './utils/localSystemBridge';
+import {
+  AetherSystemStatus,
+  controlRealHardware,
+  fetchRealTelemetry,
+  isRunningOnAetherOsHost,
+  launchNativeAetherApp,
+  NativeAetherTarget,
+} from './utils/localSystemBridge';
 
 const DEFAULT_THEME_STATE: OSThemeState = {
   themePresetId: 'cyberpunk-2077',
@@ -285,16 +292,35 @@ export default function App() {
     shortcut?: { id: AppId; label: string; badge: string };
   } | null>(null);
 
+  const [realTelemetry, setRealTelemetry] = useState<AetherSystemStatus | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [clockText, setClockText] = useState<string>('10:42');
 
   const osShortName = distroConfig.distroName.split(' ')[0] || 'AetherOS';
   const isMacCyber = themeState.themePresetId === 'macos-cyber-glass';
   const unreadNotificationCount = notifications.filter((n) => !n.read).length;
-  const liveRamMb = Math.max(
-    320,
-    processes.reduce((acc, p) => acc + p.memoryMb, 0) - (turboMode ? 110 : 0)
-  );
+  const liveRamMb = realTelemetry
+    ? realTelemetry.ramUsedMb
+    : Math.max(
+        320,
+        processes.reduce((acc, p) => acc + p.memoryMb, 0) - (turboMode ? 110 : 0)
+      );
+
+  useEffect(() => {
+    if (!isRunningOnAetherOsHost()) return;
+    let active = true;
+    const poll = async () => {
+      const tel = await fetchRealTelemetry();
+      if (!active || !tel) return;
+      setRealTelemetry(tel);
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Persist core OS state natively in localStorage
   useEffect(() => {
@@ -1763,7 +1789,7 @@ export default function App() {
                 Station Hybride Active
               </div>
               <div className="text-[11px] font-mono text-slate-300">
-                {distroConfig.distroName}
+                {realTelemetry ? `${realTelemetry.hostname} · Linux ${realTelemetry.kernel}` : distroConfig.distroName}
               </div>
             </div>
             <ShieldCheck className="w-5 h-5 text-cyan-400" />
@@ -1776,15 +1802,21 @@ export default function App() {
                 {liveRamMb} Mo
               </div>
               <div className="text-[10px] text-emerald-400">
-                {turboMode ? 'Mode Turbo Actif' : '-84% vs Win11'}
+                {realTelemetry
+                  ? `/${realTelemetry.ramTotalMb} Mo · CPU ${realTelemetry.cpuLoadPct ?? 0}%`
+                  : turboMode
+                  ? 'Mode Turbo Actif'
+                  : '-84% vs Win11'}
               </div>
             </div>
             <div className="p-2.5 rounded-sm bg-[#0b1324]/85 border border-[#fcee0a]/25">
               <div className="text-[10px] text-slate-400">Pont DirectX 12</div>
               <div className="text-sm font-bold font-mono tabular-nums text-[#fcee0a]">
-                Proton 9.2
+                {realTelemetry?.wineReady ? 'Wine + Proton' : 'Proton 9.2'}
               </div>
-              <div className="text-[10px] text-slate-400">Apps .exe prêtes</div>
+              <div className="text-[10px] text-slate-400">
+                {realTelemetry ? `${realTelemetry.diskFreeGb} Go libres` : 'Apps .exe prêtes'}
+              </div>
             </div>
           </div>
 
@@ -2563,6 +2595,7 @@ export default function App() {
                   onClick={() => {
                     const next = !wifiEnabled;
                     setWifiEnabled(next);
+                    void controlRealHardware('wifi', next);
                     triggerToast(
                       next ? `Wi-Fi 6E activé (${activeWifiSsid})` : 'Wi-Fi désactivé'
                     );
@@ -2597,6 +2630,7 @@ export default function App() {
                   onClick={() => {
                     const next = !bluetoothEnabled;
                     setBluetoothEnabled(next);
+                    void controlRealHardware('bluetooth', next);
                     triggerToast(
                       next
                         ? `Bluetooth 5.4 activé (${connectedBtDevices.length} appareils)`
@@ -2768,6 +2802,7 @@ export default function App() {
                     onClick={() => {
                       const nextMute = !isMuted;
                       setIsMuted(nextMute);
+                      void controlRealHardware('mute', nextMute);
                       triggerToast(nextMute ? 'Son coupé (Muet)' : `Son activé (${volume}%)`);
                     }}
                     className="p-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 transition-colors"
@@ -2794,6 +2829,7 @@ export default function App() {
                   const val = Number(e.target.value);
                   setIsMuted(val === 0);
                   setVolume(val);
+                  void controlRealHardware('volume', val);
                 }}
                 onMouseUp={() => playVolumeChime(volume)}
                 onTouchEnd={() => playVolumeChime(volume)}
@@ -2835,7 +2871,11 @@ export default function App() {
                 min={35}
                 max={100}
                 value={brightness}
-                onChange={(e) => setBrightness(Number(e.target.value))}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setBrightness(val);
+                  void controlRealHardware('brightness', val);
+                }}
                 className="w-full accent-amber-500 cursor-pointer h-1.5 rounded-lg"
               />
             </div>

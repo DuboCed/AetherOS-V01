@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Terminal as TerminalIcon, Play, Trash2, Sparkles, CornerDownLeft } from 'lucide-react';
 import { DistroConfig, HybridPackage, SystemProcess, VfsNode } from '../../types/os';
+import { execRealCommand, isRunningOnAetherOsHost } from '../../utils/localSystemBridge';
 
 interface TerminalAppProps {
   vfs: VfsNode[];
@@ -32,8 +33,11 @@ export const TerminalApp: React.FC<TerminalAppProps> = ({
   onOpenFileInEditor,
   onLaunchExe,
 }) => {
+  const isNativeHost = isRunningOnAetherOsHost();
+  const [realMode, setRealMode] = useState<boolean>(isNativeHost);
+  const [realCwd, setRealCwd] = useState<string | undefined>(undefined);
   const [cwdLinux, setCwdLinux] = useState<string>('/home/cedric');
-  const [shellMode, setShellMode] = useState<'bash' | 'pwsh' | 'cmd'>('pwsh');
+  const [shellMode, setShellMode] = useState<'bash' | 'pwsh' | 'cmd'>(isNativeHost ? 'bash' : 'pwsh');
   const [input, setInput] = useState<string>('');
   const [history, setHistory] = useState<TerminalEntry[]>([
     {
@@ -83,6 +87,39 @@ export const TerminalApp: React.FC<TerminalAppProps> = ({
     if (cmd === 'clear' || cmd === 'cls') {
       setHistory([]);
       setInput('');
+      return;
+    }
+
+    if (realMode && isNativeHost && cmd !== 'pwsh' && cmd !== 'cmd' && cmd !== 'bash') {
+      const targetCmd = cmd === 'cd' && args[0] ? `cd ${args[0]} && pwd` : cmdLine;
+      setInput('');
+      void execRealCommand(targetCmd, realCwd).then((res) => {
+        if (!res) return;
+        if (cmd === 'cd' && res.exitCode === 0 && res.stdout.trim()) {
+          setRealCwd(res.stdout.trim().split('\n')[0]);
+        } else if (res.cwd) {
+          setRealCwd(res.cwd);
+        }
+        setHistory((prev) => [
+          ...prev,
+          {
+            id: `cmd-${Date.now()}-${Math.random()}`,
+            command: cmdLine,
+            cwdLinux: res.cwd || realCwd || '~',
+            cwdWin: currentWin,
+            mode: 'bash',
+            output: (
+              <div className="space-y-1 text-xs font-mono whitespace-pre-wrap">
+                {res.stdout && <div className="text-emerald-300">{res.stdout}</div>}
+                {res.stderr && <div className="text-rose-400">{res.stderr}</div>}
+                {!res.stdout && !res.stderr && (
+                  <div className="text-slate-500">(Code retour : {res.exitCode})</div>
+                )}
+              </div>
+            ),
+          },
+        ]);
+      });
       return;
     }
 
@@ -497,6 +534,19 @@ export const TerminalApp: React.FC<TerminalAppProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {isNativeHost && (
+            <button
+              onClick={() => setRealMode((v) => !v)}
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                realMode
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+              title="Basculer entre le vrai shell Linux (/api/exec) et le terminal hybride simulé"
+            >
+              {realMode ? 'Shell Réel: ON' : 'Shell Réel: OFF'}
+            </button>
+          )}
           <div className="flex items-center bg-slate-900 border border-slate-800 rounded-md p-0.5 text-[11px]">
             <button
               onClick={() => setShellMode('cmd')}
